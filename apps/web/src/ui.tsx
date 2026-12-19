@@ -312,6 +312,7 @@ export function Addr({ value }: { value: string | null | undefined }) {
     }
   }
   const href = kind && linkId ? buildExplorerUrl(template, network, kind, linkId) : null;
+  const explorerName = template === DEFAULT_EXPLORER_URL ? "Stellar Expert" : "block explorer";
 
   return (
     <span className="group inline-flex items-center gap-1">
@@ -342,8 +343,8 @@ export function Addr({ value }: { value: string | null | undefined }) {
           href={href}
           target="_blank"
           rel="noreferrer"
-          aria-label={`Open ${kind} on block explorer`}
-          title={linkId !== value ? `Open base account ${linkId} on block explorer` : "Open on block explorer"}
+          aria-label={`Open ${kind} on ${explorerName}`}
+          title={linkId !== value ? `Open base account ${linkId} on ${explorerName}` : `Open on ${explorerName}`}
           className="rounded text-muted opacity-0 hover:text-accent focus-visible:opacity-100 group-hover:opacity-100"
         >
           <ArrowSquareOut size={12} />
