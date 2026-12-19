@@ -3403,3 +3403,30 @@ describe("password help on /auth/config", () => {
     expect(await res.json()).toMatchObject({ passwordHelp: text });
   });
 });
+
+describe("block explorer URL on /auth/config", () => {
+  it("defaults to stellar.expert and exposes a configured custom template", async () => {
+    const def = harness();
+    expect(await (await def.app.request("/api/auth/config")).json()).toMatchObject({
+      explorerUrl: "https://stellar.expert/explorer/{network}/{kind}/{id}",
+    });
+
+    const custom = "https://explorer.example.com/{network}/{kind}/{id}";
+    const h = harness({ explorerUrl: custom });
+    expect(await (await h.app.request("/api/auth/config")).json()).toMatchObject({
+      explorerUrl: custom,
+    });
+  });
+
+  it("validates CONCORD_EXPLORER_URL in loadConfig", () => {
+    const cfg = loadConfig({ CONCORD_EXPLORER_URL: "https://scan.example.com/{network}/{kind}/{id}" }, () => {});
+    expect(cfg.explorerUrl).toBe("https://scan.example.com/{network}/{kind}/{id}");
+
+    expect(() => loadConfig({ CONCORD_EXPLORER_URL: "https://scan.example.com/no-placeholder" }, () => {})).toThrow(
+      /CONCORD_EXPLORER_URL/,
+    );
+    expect(() => loadConfig({ CONCORD_EXPLORER_URL: "javascript:alert('{id}')" }, () => {})).toThrow(
+      /CONCORD_EXPLORER_URL/,
+    );
+  });
+});
