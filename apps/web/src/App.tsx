@@ -7,6 +7,7 @@ import { Settings } from "./Settings";
 import { SessionProvider, useMe, useSession } from "./session";
 import { focusRouteContent } from "./navigationFocus";
 import { TABS, useRoute, type Route, type TabKey } from "./route";
+import { APP_TITLE, routeDocumentTitle, useDocumentTitle } from "./title";
 import { Actions } from "./tabs/Actions";
 import { Controls } from "./tabs/Controls";
 import { Events } from "./tabs/Events";
@@ -360,6 +361,7 @@ function Shell({ route }: { route: Route }) {
   }, [route.assetId, assetNetwork, setNetwork]);
 
   const shown = data?.assets.filter((a) => a.network === network) ?? [];
+  useDocumentTitle(routeDocumentTitle(route, asset, shown));
   const badge = (a: AssetSummary, key: TabKey) =>
     key === "reconciliation" ? a.openBreaks.reconciliation : key === "controls" ? a.openBreaks.controls : key === "actions" ? a.openBreaks.actions : 0;
   const link = (active: boolean) =>
@@ -534,6 +536,7 @@ function Shell({ route }: { route: Route }) {
 }
 
 function Boot({ error }: { error?: string | undefined }) {
+  useDocumentTitle(APP_TITLE);
   return (
     <div className="mx-auto flex max-w-sm flex-col gap-4 px-4 pt-24">
       <p className="text-base font-semibold tracking-tight">Concord</p>

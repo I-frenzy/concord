@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { download, type Issue, type Network } from "./api";
+import { isMessageKey, t } from "./messages";
 
 /** The network of whatever is on screen, so explorer links point at the right ledger. */
 export const NetworkContext = createContext<Network>("mainnet");
@@ -254,25 +255,26 @@ export function Badge({ tone, children }: { tone: keyof typeof TONES; children: 
   );
 }
 
+const STATUS_TONES = new Map<string, keyof typeof TONES>([
+  ["clean", "ok"],
+  ["ok", "ok"],
+  ["breaks", "bad"],
+  ["open", "bad"],
+  ["acknowledged", "warn"],
+  ["resolved", "ok"],
+  ["scheduled", "neutral"],
+  ["pending", "neutral"],
+  ["active", "neutral"],
+  ["frozen", "warn"],
+  ["MISSING", "bad"],
+  ["SHORT", "bad"],
+  ["EXCESS", "bad"],
+  ["UNEXPECTED", "warn"],
+]);
+
 export function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, [keyof typeof TONES, string]> = {
-    clean: ["ok", "Clean"],
-    ok: ["ok", "Matched"],
-    breaks: ["bad", "Breaks"],
-    open: ["bad", "Open"],
-    acknowledged: ["warn", "Acknowledged"],
-    resolved: ["ok", "Resolved"],
-    scheduled: ["neutral", "Scheduled"],
-    pending: ["neutral", "Pending"],
-    active: ["neutral", "Active"],
-    frozen: ["warn", "Frozen"],
-    MISSING: ["bad", "Missing"],
-    SHORT: ["bad", "Short"],
-    EXCESS: ["bad", "Excess"],
-    UNEXPECTED: ["warn", "Unexpected"],
-  };
-  const [tone, label] = map[status] ?? ["neutral", status];
-  return <Badge tone={tone}>{label}</Badge>;
+  const key = `status.${status}`;
+  return <Badge tone={STATUS_TONES.get(status) ?? "neutral"}>{isMessageKey(key) ? t(key) : status}</Badge>;
 }
 
 export function short(value: string): string {
@@ -286,7 +288,7 @@ export function Addr({ value }: { value: string | null | undefined }) {
   if (!value) return <span className="text-muted">none</span>;
   const kind = value.startsWith("C") ? "contract" : "account";
   return (
-    <span className="group inline-flex items-center gap-1">
+    <span data-full-value={value} className="group inline-flex items-center gap-1">
       <button
         type="button"
         title={`${value} (click to copy)`}
@@ -329,16 +331,18 @@ export function Tx({ hash }: { hash: string | null | undefined }) {
   const network = useContext(NetworkContext);
   if (!hash) return null;
   return (
-    <a
-      href={`${explorer(network)}/tx/${hash}`}
-      target="_blank"
-      rel="noreferrer"
-      className="num inline-flex items-center gap-1 hover:text-accent"
-      title={hash}
-    >
-      {hash.slice(0, 8)}
-      <ArrowSquareOut size={12} />
-    </a>
+    <span data-full-value={hash} className="inline-flex items-center">
+      <a
+        href={`${explorer(network)}/tx/${hash}`}
+        target="_blank"
+        rel="noreferrer"
+        className="num inline-flex items-center gap-1 hover:text-accent"
+        title={hash}
+      >
+        {hash.slice(0, 8)}
+        <ArrowSquareOut size={12} />
+      </a>
+    </span>
   );
 }
 
@@ -443,7 +447,7 @@ export function IssueList({ issues, what }: { issues: Issue[]; what: string }) {
   return (
     <details className="rounded bg-warn-bg px-3 py-2 text-[13px] text-warn" open={issues.length <= 5}>
       <summary className="cursor-pointer font-medium">
-        {issues.length} {issues.length === 1 ? "row" : "rows"} of the {what} not loaded
+        {t("import.notLoaded", { count: issues.length, what })}
       </summary>
       <ul className="mt-2 flex max-h-56 flex-col gap-1 overflow-y-auto">
         {issues.map((issue, index) => (
@@ -695,7 +699,7 @@ export function CsvPreview({
     <div className="flex flex-col gap-2 rounded border border-line bg-sunken p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">
-          Preview: {totalRows} parsed {totalRows === 1 ? "row" : "rows"}
+          {t("import.parsed", { count: totalRows })}
           {totalUnits !== undefined ? ` · Total ${totalUnits} units` : ""}
           {issues.length > 0 ? ` · ${issues.length} rejected` : ""}
         </span>
