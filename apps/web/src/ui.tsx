@@ -12,9 +12,80 @@ import {
   type ReactNode,
 } from "react";
 import { download, type Issue, type Network } from "./api";
+import { isMessageKey, t } from "./messages";
 
 /** The network of whatever is on screen, so explorer links point at the right ledger. */
 export const NetworkContext = createContext<Network>("mainnet");
+
+export type TimeZoneMode = "utc" | "local";
+
+export interface DisplayPrefs {
+  timeZone: TimeZoneMode;
+  localeNumbers: boolean;
+  /** Optional explicit BCP 47 locale override (primarily for tests); defaults to browser locale when localeNumbers is true. */
+  locale?: string;
+}
+
+const DEFAULT_PREFS: DisplayPrefs = { timeZone: "utc", localeNumbers: false };
+export const DisplayPrefsContext = createContext<DisplayPrefs>(DEFAULT_PREFS);
+
+let activeTimeZone: TimeZoneMode = "utc";
+
+function localTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
+  } catch {
+    return "local";
+  }
+}
+
+export function formatLocalTimeHint(mode: TimeZoneMode = activeTimeZone): string {
+  const tz = localTimeZone();
+  return mode === "local" ? `Your local time (${tz}). Tables show local time.` : `Your local time (${tz}). Tables show UTC.`;
+}
+
+/** Shown under date pickers; updates dynamically when the time-zone preference changes. */
+export let LOCAL_TIME_HINT = formatLocalTimeHint("utc");
+
+export function setDisplayTimeZone(mode: TimeZoneMode): void {
+  activeTimeZone = mode;
+  LOCAL_TIME_HINT = formatLocalTimeHint(mode);
+}
+
+const TIMEZONE_KEY = "concord.timezone";
+const LOCALE_NUMBERS_KEY = "concord.localeNumbers";
+
+export function readStoredTimeZone(): TimeZoneMode {
+  try {
+    return localStorage.getItem(TIMEZONE_KEY) === "local" ? "local" : "utc";
+  } catch {
+    return "utc";
+  }
+}
+
+export function writeStoredTimeZone(mode: TimeZoneMode): void {
+  try {
+    localStorage.setItem(TIMEZONE_KEY, mode);
+  } catch {
+    // The choice still holds for this visit.
+  }
+}
+
+export function readStoredLocaleNumbers(): boolean {
+  try {
+    return localStorage.getItem(LOCALE_NUMBERS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeStoredLocaleNumbers(enabled: boolean): void {
+  try {
+    localStorage.setItem(LOCALE_NUMBERS_KEY, enabled ? "1" : "0");
+  } catch {
+    // The choice still holds for this visit.
+  }
+}
 
 export const DEFAULT_EXPLORER_URL = "https://stellar.expert/explorer/{network}/{kind}/{id}";
 /** Configurable block explorer URL template from `/auth/config`. */
@@ -267,25 +338,26 @@ export function Badge({ tone, children }: { tone: keyof typeof TONES; children: 
   );
 }
 
+const STATUS_TONES = new Map<string, keyof typeof TONES>([
+  ["clean", "ok"],
+  ["ok", "ok"],
+  ["breaks", "bad"],
+  ["open", "bad"],
+  ["acknowledged", "warn"],
+  ["resolved", "ok"],
+  ["scheduled", "neutral"],
+  ["pending", "neutral"],
+  ["active", "neutral"],
+  ["frozen", "warn"],
+  ["MISSING", "bad"],
+  ["SHORT", "bad"],
+  ["EXCESS", "bad"],
+  ["UNEXPECTED", "warn"],
+]);
+
 export function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, [keyof typeof TONES, string]> = {
-    clean: ["ok", "Clean"],
-    ok: ["ok", "Matched"],
-    breaks: ["bad", "Breaks"],
-    open: ["bad", "Open"],
-    acknowledged: ["warn", "Acknowledged"],
-    resolved: ["ok", "Resolved"],
-    scheduled: ["neutral", "Scheduled"],
-    pending: ["neutral", "Pending"],
-    active: ["neutral", "Active"],
-    frozen: ["warn", "Frozen"],
-    MISSING: ["bad", "Missing"],
-    SHORT: ["bad", "Short"],
-    EXCESS: ["bad", "Excess"],
-    UNEXPECTED: ["warn", "Unexpected"],
-  };
-  const [tone, label] = map[status] ?? ["neutral", status];
-  return <Badge tone={tone}>{label}</Badge>;
+  const key = `status.${status}`;
+  return <Badge tone={STATUS_TONES.get(status) ?? "neutral"}>{isMessageKey(key) ? t(key) : status}</Badge>;
 }
 
 export function short(value: string): string {
@@ -315,7 +387,7 @@ export function Addr({ value }: { value: string | null | undefined }) {
   const explorerName = template === DEFAULT_EXPLORER_URL ? "Stellar Expert" : "block explorer";
 
   return (
-    <span className="group inline-flex items-center gap-1">
+    <span data-full-value={value} className="group inline-flex items-center gap-1">
       <button
         type="button"
         title={`${value} (click to copy)`}
@@ -367,16 +439,18 @@ export function Tx({ hash }: { hash: string | null | undefined }) {
     );
   }
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="num inline-flex items-center gap-1 hover:text-accent"
-      title={hash}
-    >
-      {hash.slice(0, 8)}
-      <ArrowSquareOut size={12} />
-    </a>
+    <span data-full-value={hash} className="inline-flex items-center">
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="num inline-flex items-center gap-1 hover:text-accent"
+        title={hash}
+      >
+        {hash.slice(0, 8)}
+        <ArrowSquareOut size={12} />
+      </a>
+    </span>
   );
 }
 
@@ -386,26 +460,74 @@ export function trimFractionalZeros(value: string): string {
   return value.replace(/0+$/, "").replace(/\.$/, "") || "0";
 }
 
+/** Formats an exact decimal string with Intl.NumberFormat grouping (no float conversion). */
+export function formatExactAmount(
+  value: string,
+  options: { localeNumbers?: boolean; locale?: string } = {},
+): { sign: string; whole: string; decimal: string; frac?: string } {
+  const negative = value.startsWith("-");
+  const unsigned = negative ? value.slice(1) : value;
+  const [rawWhole = "0", frac] = unsigned.split(".");
+  const loc = options.localeNumbers ? options.locale : "en-US";
+  let whole: string;
+  let decimal = ".";
+  try {
+    const nf = new Intl.NumberFormat(loc, { useGrouping: true });
+    whole = /^\d+$/.test(rawWhole) ? nf.format(BigInt(rawWhole)) : rawWhole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    decimal = nf.formatToParts(1.1).find((part) => part.type === "decimal")?.value ?? ".";
+  } catch {
+    whole = rawWhole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  return {
+    sign: negative ? "-" : "",
+    whole,
+    decimal,
+    ...(frac !== undefined ? { frac } : {}),
+  };
+}
+
 /** Render a token quantity in tabular numerals with trailing zeros trimmed. Use for all token amounts. */
 export function Units({ value, signed }: { value: string | null | undefined; signed?: boolean }) {
+  const prefs = useContext(DisplayPrefsContext);
   if (value === null || value === undefined) return <span className="text-muted">n/a</span>;
-  const negative = value.startsWith("-");
-  const [whole = "0", frac] = value.replace("-", "").split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  const sign = negative ? "-" : signed && value !== "0" ? "+" : "";
+  const formatted = formatExactAmount(value, prefs);
+  const sign = formatted.sign || (signed && value !== "0" ? "+" : "");
   const tone = signed && value !== "0" ? "text-bad" : "";
   return (
     <span className={`num ${tone}`}>
       {sign}
-      {grouped}
-      {frac && <span className="opacity-60">.{frac}</span>}
+      {formatted.whole}
+      {formatted.frac && (
+        <span className="opacity-60">
+          {formatted.decimal}
+          {formatted.frac}
+        </span>
+      )}
     </span>
   );
 }
 
-/** Format an ISO-8601 timestamp as concise UTC text. Use for all displayed timestamps. */
-export function when(iso: string | null | undefined): string {
+/** Format an ISO-8601 timestamp in UTC (default) or local time per the active display preference. */
+export function when(iso: string | null | undefined, mode: TimeZoneMode = activeTimeZone): string {
   if (!iso) return "never";
+  if (mode === "local") {
+    const date = new Date(iso);
+    if (!Number.isNaN(date.getTime())) {
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const ymd = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+      const hms = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+      let tzLabel = localTimeZone();
+      try {
+        tzLabel =
+          new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+            .formatToParts(date)
+            .find((part) => part.type === "timeZoneName")?.value ?? tzLabel;
+      } catch {
+        // Keep localTimeZone fallback.
+      }
+      return `${ymd} ${hms} ${tzLabel}`;
+    }
+  }
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 }
 
@@ -413,9 +535,6 @@ export function when(iso: string | null | undefined): string {
 export function localToIso(value: string): string {
   return new Date(value).toISOString();
 }
-
-/** Shown under date pickers: tables are in UTC, pickers are not. */
-export const LOCAL_TIME_HINT = `Your local time (${Intl.DateTimeFormat().resolvedOptions().timeZone}). Tables show UTC.`;
 
 export function ErrorNote({ message }: { message: string }) {
   return (
@@ -436,7 +555,7 @@ export function IssueList({ issues, what }: { issues: Issue[]; what: string }) {
   return (
     <details className="rounded bg-warn-bg px-3 py-2 text-[13px] text-warn" open={issues.length <= 5}>
       <summary className="cursor-pointer font-medium">
-        {issues.length} {issues.length === 1 ? "row" : "rows"} of the {what} not loaded
+        {t("import.notLoaded", { count: issues.length, what })}
       </summary>
       <ul className="mt-2 flex max-h-56 flex-col gap-1 overflow-y-auto">
         {issues.map((issue, index) => (
@@ -688,7 +807,7 @@ export function CsvPreview({
     <div className="flex flex-col gap-2 rounded border border-line bg-sunken p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">
-          Preview: {totalRows} parsed {totalRows === 1 ? "row" : "rows"}
+          {t("import.parsed", { count: totalRows })}
           {totalUnits !== undefined ? ` · Total ${totalUnits} units` : ""}
           {issues.length > 0 ? ` · ${issues.length} rejected` : ""}
         </span>
